@@ -1,7 +1,8 @@
 # QED technical plan
 
-**Status.** The language, protocol and storage design are proposals. The
-examples have yet to be implemented or machine-checked.
+**Status.** The in-memory ledger prototype exercises a typed transfer
+definition, balance updates and receipt replay. The QED language examples,
+protocol and storage design remain proposals.
 
 QED is a database with its own language for queries, transactions and proofs.
 The first release should demonstrate that QED can check an application
@@ -10,10 +11,10 @@ commits, crashes, recovery and retries.
 
 ## Scope
 
-Build a single-node engine and expose it over a documented protocol so clients
-can use QED from any language. Keep the implementation language and the
-verification tooling open. QED definitions and proof scripts are portable
-across engine implementations that follow the same versioned semantics.
+Build the single-node engine in Rattle and use AnTT to check proofs about
+the engine. Expose a documented protocol so clients can use QED from any
+language. QED definitions and proof scripts are portable across engine
+implementations that follow the same versioned semantics.
 
 One process owns a database directory on a local Linux filesystem. One writer
 serializes commands. Reads use the same serialization boundary. The full state

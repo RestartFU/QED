@@ -7,4 +7,4 @@ pub transfer_preserves_sum :
     recipient_after ≡ recipient + amount →
     sender_after + recipient_after ≡ sender + recipient
 transfer_preserves_sum sender recipient sender_after recipient_after amount debit credit =
-    omega debit credit
+    omega (debit, credit)
