@@ -5,8 +5,9 @@ transactions and proofs. Applications can call it from any language through
 a documented protocol. QED aims to let authors prove that transactions
 preserve the rules of their data, including after a crash and a retry.
 
-**Design stage.** This repository contains the [technical plan](PLAN.md).
-There is no working engine or checked proof yet.
+QED starts with an in-memory ledger written in Rattle. The
+[technical plan](PLAN.md) describes the language, protocol and storage that
+will follow.
 
 ## One transfer, two attempts
 
@@ -37,6 +38,35 @@ The first experiment uses a single writer and a fixed-supply ledger on local
 Linux storage. See the [worked transfer proof](PLAN.md#first-application),
 [engine proof obligations](PLAN.md#proof-obligations) and
 [milestones](PLAN.md#milestones).
+
+## Run the ledger prototype
+
+The prototype takes a typed transfer definition with separate debit and
+credit expressions of the form `units × amount + extra`. Installation
+accepts exactly one unit of debit and credit per unit transferred, with
+zero extra units.
+The ledger has two indexed accounts and keeps up to 32 in-memory receipts.
+Both accepted and rejected decisions can be replayed by request ID.
+
+Use x86-64 Linux with AVX2 and Bazelisk. Fetch the pinned Rattle source
+and follow the [upstream bootstrap instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source).
+
+```sh
+git init .toolchain/rattle
+git -C .toolchain/rattle fetch --depth=1 https://github.com/anthropics/rattle.git 3237c1496bb7566637d2bacf51c67d8c984d4e56
+git -C .toolchain/rattle checkout --detach FETCH_HEAD
+(cd .toolchain/rattle/antt && rustup target add x86_64-unknown-linux-musl)
+(cd .toolchain/rattle/rattle && ./bootstrap.sh)
+.toolchain/rattle/rattle/build/cargo/release/antt check theory/Lib.antt
+bazel test //:ledger_test
+bazel run //examples/wallet
+```
+
+The example exits with status zero when it rejects a definition that credits
+an extra unit, completes the transfer and returns the same receipt on retry.
+The [AnTT model](theory/Lib.antt) states the conservation law for the two
+balances. The proof that the executor implements that model is still open.
+Parsing `.qed` files, storage and the client protocol are later milestones.
 
 ## License
 

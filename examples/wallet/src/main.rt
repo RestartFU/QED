@@ -1,0 +1,40 @@
+#![dialect(Rust)]
+use qed::{Account, DefinitionError, Ledger, Outcome, Receipt, Transfer, TransferDefinition};
+
+fn main() -> u8 {
+    let mut invalid = TransferDefinition::STANDARD;
+    invalid.credit.extra = 1;
+    if !matches!(
+        Ledger::new(invalid, 70, 30),
+        Err(DefinitionError::SupplyChanges)
+    ) {
+        return 1;
+    }
+
+    let Ok(mut ledger) = Ledger::new(TransferDefinition::STANDARD, 70, 30) else {
+        return 2;
+    };
+    let command = Transfer {
+        sender: Account::First,
+        recipient: Account::Second,
+        amount: 20,
+    };
+    let receipt = Receipt {
+        sequence: 1,
+        outcome: Outcome::Applied {
+            sender_balance: 50,
+            recipient_balance: 50,
+        },
+    };
+    if ledger.submit(17, command) != Ok(receipt) {
+        return 3;
+    }
+    if ledger.submit(17, command) != Ok(receipt)
+        || ledger.lookup(17) != Some(receipt)
+        || ledger.balance(Account::First) != 50
+        || ledger.balance(Account::Second) != 50
+    {
+        return 4;
+    }
+    0
+}
