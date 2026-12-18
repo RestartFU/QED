@@ -24,9 +24,11 @@ observable result and can be retried. This makes partial writes, duplicate
 execution and stale reads easy to detect. A second application, an ownership
 registry, must reuse the storage engine before its general interface is frozen.
 
-The first release uses a small SQL-like query syntax, named transactions and
-a loopback protocol. Full SQL compatibility, remote multi-tenant operation,
-replication, concurrent writers and online schema migrations are later work.
+The first release uses a small SQL-like query syntax, named transactions, a
+loopback protocol and one immutable schema per database. Checked offline
+upgrades follow once commit, recovery and receipt replay work. Full SQL
+compatibility, remote multi-tenant operation, replication, concurrent writers
+and online schema changes are later work.
 
 ## The QED language
 
@@ -138,8 +140,10 @@ Execute the same typed representation the checker used to derive the
 obligations. Bind genesis to a canonical definition, a digest and the
 language semantics version. Load and recheck that definition on open
 before replaying any commands. The first format uses one immutable
-application definition per database. Queries and transaction arguments
-cannot add axioms, install code or bypass the installed write rules.
+application definition per database. [Schema upgrades](#schema-versions-and-upgrades)
+will install a new bundle through an offline transition. Queries and
+transaction arguments cannot add axioms, install code or bypass the
+installed write rules.
 
 ## Client protocol and transaction model
 
@@ -307,6 +311,7 @@ recovered prefix before new work starts.
 | Representation | Prove round trips for legal encodings, bounded cursor operations and checked arithmetic |
 | Replay | Prove equivalence of incremental execution and replay, including receipt lookup |
 | Crash model | Prove the allowed prefixes at each persistence step, including crashes during recovery |
+| Offline upgrades | Prove that a checked transition establishes the target invariants and preserves sequence numbers and receipt identity. Check that crash recovery selects one complete storage generation |
 | Implementation | Connect the checker, executor and journal to their models. Record trusted components and remaining filesystem assumptions |
 
 Application proofs and engine proofs have different scopes. A checked
@@ -321,6 +326,112 @@ and engine version. Review specification changes independently of the
 implementation. Require explicit review of weakened postconditions, stronger
 preconditions, new axioms or unchecked modules. A successful memory-safety
 check alone cannot establish the table above.
+
+## Schema versions and upgrades
+
+### One bundle per database
+
+A project can split its schema, transaction definitions and proofs across
+several `.qed` files. The project manifest lists the modules. The builder
+resolves their imports, checks proofs across module boundaries and assembles
+one immutable bundle for the database.
+
+```toml
+# db/qed.toml
+modules = ["accounts.qed", "transfers.qed", "audit.qed"]
+```
+
+The release version is a label for people. A content digest identifies the
+exact bundle and its language semantics. Build the same sources with the same
+semantics into the same canonical bytes regardless of checkout path or file
+enumeration order. Store the installed bundle and digest with the database.
+Keep the release manifest alongside the bundle so the manifest can name the
+target digest. Version the public wire protocol and transaction contracts
+independently from schema releases.
+
+### Checked transitions
+
+Use immutable source and target schemas. A checked transition starts from
+any valid source state, defines an output state and establishes the target
+invariants. Built-in rules can derive simple transitions. For example, a new
+`frozen BOOL DEFAULT false` column gives each old account a value while
+preserving its key and balance. A conversion from dollars to cents needs an
+explicit transform and proof that the values fit and retain their meaning.
+
+Each transition names its exact source and target digests. A target bundle
+can have several incoming transitions. If two different bundles were both
+released as v12, the next release needs a checked transition for each
+supported digest. A database can apply a chain of checked releases or use
+a direct checked transition that covers its installed digest.
+
+### CI and deployment
+
+Developers change the `.qed` modules and write a transform when one is
+required. CI resolves the upgrade base from the last successful deployment
+record for the release channel and fetches that immutable bundle by digest.
+CI generates the `from` and `to` fields. Projects that support multiple
+deployed variants can declare which releases to cover. CI resolves each to
+its digest and fails the release if any supported transition is missing.
+
+For example, a wallet change adds `frozen` in `accounts.qed` and updates the
+guard on `transfer` in `transfers.qed`. The proposed release commands are
+
+```sh
+set -eu
+base=$(qed release current --channel production --format digest)
+qed build db/qed.toml --upgrade-from "$base" --out dist/wallet.qedb
+qed test-upgrades dist/wallet.qedb --cases db/upgrade-tests/
+```
+
+Keep the tested bundle and its generated transition metadata together as
+an immutable release artifact. With digests abbreviated for readability,
+CI would generate a manifest entry like this.
+
+```json
+{
+  "from": "sha256:11ab…",
+  "to": "sha256:12cd…",
+  "transforms": [
+    { "op": "add_column", "table": "accounts", "field": "frozen", "default": false }
+  ]
+}
+```
+
+Test each supported source with a fixture that has balances and receipts.
+Verify that balances are preserved, old rows get `frozen = false`, the
+new guard rejects frozen senders, and retries still return the old
+receipts. The deploy job applies the exact tested artifact with
+`qed upgrade ./wallet-data dist/wallet.qedb`.
+
+| Situation | Result |
+| --- | --- |
+| Upstream `main` advanced while the change was under review | Check the combined code on the updated base before merging. The release build still resolves the last deployed digest for the transition. |
+| The live digest matches a checked source | Apply the matching transition to the tested target. |
+| The live digest matches neither a checked source nor the target | Stop before applying changes. Read the current live digest and build and test a transition from that bundle. |
+| The live digest already matches the target | Verify the active generation is durable and report success without applying the transform again. This covers a deploy retry after activation. |
+
+Serialize deployments per database. Update the deployment record after QED
+confirms durable activation. If activation succeeded and recording the
+deployment failed, retry and reconcile the record from the verified live
+target. The database's active digest governs which transition can execute.
+
+### Offline activation and recovery
+
+Hold the stable database lock from the live digest check through activation.
+Recover the source state and apply the checked transform to create a complete
+target generation in the same filesystem. Carry forward the committed
+sequence, historical receipts and their canonical versioned command
+identities. A retry of an old command resolves to its original receipt
+using the original argument encoding. A changed command with the same ID
+still conflicts.
+
+Sync the new generation's contents and directory entries before atomically
+replacing the active-generation reference. Sync the directory holding that
+reference before acknowledging activation. Keep the previous generation until
+activation is durable. Recovery must open either the complete source or
+the complete target under the journal's storage assumptions. Historical records
+retain their source schema identity. An engine must never replay a record
+using a different schema's transaction rules.
 
 ## Milestones
 
@@ -347,7 +458,13 @@ check alone cannot establish the table above.
    specified item. Install it using the same language and engine without
    application-specific code in the checker, executor or journal. Publish
    the proof inventory, assumptions and a repeatable test procedure.
-5. **Measure and evolve.** Report p50 and p99 durable commit latency, cold
+5. **Checked offline upgrades.** Build a bundle from multiple modules and
+   add the wallet's `frozen` column through a checked transition. Exercise
+   CI base selection, a stale production digest, two bundles with the same
+   release version, crashes around activation and a retry after activation.
+   Verify that receipts survive every successful upgrade before expanding
+   the set of built-in transforms.
+6. **Measure and evolve.** Report p50 and p99 durable commit latency, cold
    replay time, disk bytes and memory per decision at increasing history
    sizes. Record hardware, filesystem and sync policy. Add snapshots only
    after proving that snapshot plus suffix replay preserves both state and
