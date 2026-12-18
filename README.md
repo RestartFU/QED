@@ -4,7 +4,7 @@ An experimental embedded database in [Rattle](https://github.com/anthropics/ratt
 QED aims to let application authors prove that every transaction preserves
 the rules of their data, including after a crash and a retry.
 
-**Design stage.** This repository contains the [technical plan](docs/technical-plan.md).
+**Design stage.** This repository contains the [technical plan](PLAN.md).
 There is no working engine or checked proof yet.
 
 ## One transfer, two attempts
@@ -33,8 +33,8 @@ local x86-64 Linux storage.
 
 The engine will use Rattle source and AnTT proofs. The project will track
 which properties are proved, which are tested and what the filesystem must
-guarantee. See the [proof obligations](docs/technical-plan.md#proof-obligations)
-and [first milestones](docs/technical-plan.md#milestones).
+guarantee. See the [proof obligations](PLAN.md#proof-obligations)
+and [first milestones](PLAN.md#milestones).
 
 Rattle is a [research preview](https://github.com/anthropics/rattle#security-considerations).
 Use synthetic data for experiments.
