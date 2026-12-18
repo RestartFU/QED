@@ -1,0 +1,121 @@
+use super::*;
+
+fn transfer(amount: u64) -> Transfer {
+    Transfer {
+        sender: Account::First,
+        recipient: Account::Second,
+        amount,
+    }
+}
+
+#[test]
+fn rejects_extra_credit_and_wrong_transfer_amount() {
+    let mut definition = TransferDefinition::STANDARD;
+    definition.credit.extra = 1;
+    assert!(matches!(
+        Ledger::new(definition, 70, 30),
+        Err(DefinitionError::SupplyChanges)
+    ));
+    definition.debit.extra = 1;
+    assert!(matches!(
+        Ledger::new(definition, 70, 30),
+        Err(DefinitionError::WrongAmount)
+    ));
+}
+
+#[test]
+fn returns_historical_receipt_on_retry() {
+    let mut ledger = Ledger::new(TransferDefinition::STANDARD, 70, 30)
+        .ok()
+        .unwrap();
+    let receipt = ledger.submit(17, transfer(20)).ok().unwrap();
+    assert!(
+        receipt
+            == Receipt {
+                sequence: 1,
+                outcome: Outcome::Applied {
+                    sender_balance: 50,
+                    recipient_balance: 50,
+                },
+            }
+    );
+    assert!(ledger.submit(18, transfer(10)).ok().unwrap().sequence == 2);
+    assert!(ledger.submit(17, transfer(20)) == Ok(receipt));
+    assert!(ledger.lookup(17) == Some(receipt));
+    assert!(ledger.submit(17, transfer(21)) == Err(SubmitError::Conflict));
+    assert!(ledger.balance(Account::First) == 40);
+    assert!(ledger.balance(Account::Second) == 60);
+}
+
+#[test]
+fn rejection_is_replayed_even_if_balances_change() {
+    let mut ledger = Ledger::new(TransferDefinition::STANDARD, 5, 30)
+        .ok()
+        .unwrap();
+    let receipt = ledger.submit(17, transfer(20)).ok().unwrap();
+    assert!(receipt.outcome == Outcome::Rejected(Rejection::InsufficientFunds));
+    assert!(ledger.balance(Account::First) == 5);
+    assert!(ledger.balance(Account::Second) == 30);
+
+    let reverse = Transfer {
+        sender: Account::Second,
+        recipient: Account::First,
+        amount: 20,
+    };
+    assert!(
+        ledger.submit(18, reverse).ok().unwrap().outcome
+            == Outcome::Applied {
+                sender_balance: 10,
+                recipient_balance: 25,
+            }
+    );
+    assert!(ledger.submit(17, transfer(20)) == Ok(receipt));
+    assert!(ledger.balance(Account::First) == 25);
+    assert!(ledger.balance(Account::Second) == 10);
+}
+
+#[test]
+fn invalid_transfers_leave_both_balances_unchanged() {
+    let mut ledger = Ledger::new(TransferDefinition::STANDARD, 1, u64::MAX)
+        .ok()
+        .unwrap();
+    let same_account = Transfer {
+        sender: Account::First,
+        recipient: Account::First,
+        amount: 1,
+    };
+    for (id, command, reason) in [
+        (1, same_account, Rejection::SameAccount),
+        (2, transfer(0), Rejection::ZeroAmount),
+        (3, transfer(1), Rejection::BalanceOverflow),
+    ] {
+        assert!(ledger.submit(id, command).ok().unwrap().outcome == Outcome::Rejected(reason));
+        assert!(ledger.balance(Account::First) == 1);
+        assert!(ledger.balance(Account::Second) == u64::MAX);
+    }
+}
+
+#[test]
+fn keeps_receipts_when_history_fills() {
+    let mut ledger = Ledger::new(TransferDefinition::STANDARD, 70, 30)
+        .ok()
+        .unwrap();
+    let first = ledger.submit(0, transfer(1)).ok().unwrap();
+    let mut index = 1;
+    while index < RECEIPT_CAPACITY {
+        assert!(
+            ledger
+                .submit(index as u128, transfer(1))
+                .ok()
+                .unwrap()
+                .sequence
+                == index + 1
+        );
+        index += 1;
+    }
+    assert!(ledger.submit(index as u128, transfer(1)) == Err(SubmitError::HistoryFull));
+    assert!(ledger.submit(0, transfer(1)) == Ok(first));
+    assert!(ledger.submit(0, transfer(2)) == Err(SubmitError::Conflict));
+    assert!(ledger.balance(Account::First) == 38);
+    assert!(ledger.balance(Account::Second) == 62);
+}

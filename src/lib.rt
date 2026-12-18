@@ -1,0 +1,197 @@
+#![dialect(Rust)]
+const RECEIPT_CAPACITY: usize = 32;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Amount {
+    pub units: u64,
+    pub extra: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TransferDefinition {
+    pub debit: Amount,
+    pub credit: Amount,
+}
+
+impl TransferDefinition {
+    pub const STANDARD: Self = Self {
+        debit: Amount { units: 1, extra: 0 },
+        credit: Amount { units: 1, extra: 0 },
+    };
+
+    fn check(&self) -> Result<(), DefinitionError> {
+        if self.debit != self.credit {
+            return Err(DefinitionError::SupplyChanges);
+        }
+        if self.debit != Self::STANDARD.debit {
+            return Err(DefinitionError::WrongAmount);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionError {
+    SupplyChanges,
+    WrongAmount,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Account {
+    First,
+    Second,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Transfer {
+    pub sender: Account,
+    pub recipient: Account,
+    pub amount: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rejection {
+    SameAccount,
+    ZeroAmount,
+    InsufficientFunds,
+    BalanceOverflow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Applied {
+        sender_balance: u64,
+        recipient_balance: u64,
+    },
+    Rejected(Rejection),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Receipt {
+    pub sequence: usize,
+    pub outcome: Outcome,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SubmitError {
+    Conflict,
+    HistoryFull,
+}
+
+#[derive(Clone, Copy)]
+struct Decision {
+    request_id: u128,
+    command: Transfer,
+    receipt: Receipt,
+}
+
+pub struct Ledger {
+    first: u64,
+    second: u64,
+    history: [Option<Decision>; RECEIPT_CAPACITY],
+    count: usize,
+}
+
+impl Ledger {
+    pub fn new(
+        definition: TransferDefinition,
+        first: u64,
+        second: u64,
+    ) -> Result<Self, DefinitionError> {
+        definition.check()?;
+        Ok(Self {
+            first,
+            second,
+            history: [None; RECEIPT_CAPACITY],
+            count: 0,
+        })
+    }
+
+    pub fn balance(&self, account: Account) -> u64 {
+        match account {
+            Account::First => self.first,
+            Account::Second => self.second,
+        }
+    }
+
+    pub fn lookup(&self, request_id: u128) -> Option<Receipt> {
+        self.decision(request_id).map(|decision| decision.receipt)
+    }
+
+    pub fn submit(&mut self, request_id: u128, command: Transfer) -> Result<Receipt, SubmitError> {
+        if let Some(decision) = self.decision(request_id) {
+            if decision.command == command {
+                return Ok(decision.receipt);
+            }
+            return Err(SubmitError::Conflict);
+        }
+        if self.count == RECEIPT_CAPACITY {
+            return Err(SubmitError::HistoryFull);
+        }
+
+        let outcome = match self.calculate(command) {
+            Ok((sender_balance, recipient_balance)) => {
+                match command.sender {
+                    Account::First => {
+                        self.first = sender_balance;
+                        self.second = recipient_balance;
+                    }
+                    Account::Second => {
+                        self.first = recipient_balance;
+                        self.second = sender_balance;
+                    }
+                }
+                Outcome::Applied {
+                    sender_balance,
+                    recipient_balance,
+                }
+            }
+            Err(reason) => Outcome::Rejected(reason),
+        };
+        let receipt = Receipt {
+            sequence: self.count + 1,
+            outcome,
+        };
+        self.history[self.count] = Some(Decision {
+            request_id,
+            command,
+            receipt,
+        });
+        self.count += 1;
+        Ok(receipt)
+    }
+
+    fn decision(&self, request_id: u128) -> Option<Decision> {
+        let mut index = 0;
+        while index < self.count {
+            if let Some(decision) = self.history[index] {
+                if decision.request_id == request_id {
+                    return Some(decision);
+                }
+            }
+            index += 1;
+        }
+        None
+    }
+
+    fn calculate(&self, command: Transfer) -> Result<(u64, u64), Rejection> {
+        if command.sender == command.recipient {
+            return Err(Rejection::SameAccount);
+        }
+        if command.amount == 0 {
+            return Err(Rejection::ZeroAmount);
+        }
+        let sender = self.balance(command.sender);
+        let recipient = self.balance(command.recipient);
+        let debited = sender
+            .checked_sub(command.amount)
+            .ok_or(Rejection::InsufficientFunds)?;
+        let credited = recipient
+            .checked_add(command.amount)
+            .ok_or(Rejection::BalanceOverflow)?;
+        Ok((debited, credited))
+    }
+}
+
+#[cfg(test)]
+mod tests;
