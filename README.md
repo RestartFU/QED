@@ -1,8 +1,9 @@
 # QED
 
-An experimental embedded database in [Rattle](https://github.com/anthropics/rattle).
-QED aims to let application authors prove that every transaction preserves
-the rules of their data, including after a crash and a retry.
+QED is an experimental database with its own language for queries,
+transactions and proofs. Applications can call it from any language through
+a documented protocol. QED aims to let authors prove that transactions
+preserve the rules of their data, including after a crash and a retry.
 
 **Design stage.** This repository contains the [technical plan](PLAN.md).
 There is no working engine or checked proof yet.
@@ -26,18 +27,16 @@ a separate proof about request identities.
 
 ## Design
 
-An application defines its state, commands and invariants. QED orders the
-commands, records each decision durably and reconstructs the state by replay.
-The first experiment uses a single writer and a small fixed-supply ledger on
-local x86-64 Linux storage.
+An application declares its schema, invariants and named transactions in QED.
+Each transaction definition includes a proof for the invariants it affects.
+QED checks those proofs when installing a schema. Clients run reads and call
+the installed transactions. The engine orders commands, records each decision
+durably and reconstructs the state by replay.
 
-The engine will use Rattle source and AnTT proofs. The project will track
-which properties are proved, which are tested and what the filesystem must
-guarantee. See the [proof obligations](PLAN.md#proof-obligations)
-and [first milestones](PLAN.md#milestones).
-
-Rattle is a [research preview](https://github.com/anthropics/rattle#security-considerations).
-Use synthetic data for experiments.
+The first experiment uses a single writer and a fixed-supply ledger on local
+Linux storage. See the [worked transfer proof](PLAN.md#first-application),
+[engine proof obligations](PLAN.md#proof-obligations) and
+[milestones](PLAN.md#milestones).
 
 ## License
 
